@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Micro-Plague: Phage vs. Colony</title>
+<style>
+  :root {
+    --bg: #0a0e14;
+    --panel: #131923;
+    --panel2: #1b2433;
+    --ink: #e6edf3;
+    --muted: #8b98a9;
+    --accent: #5ad1c9;
+    --good: #6cc36a;
+    --bad: #e0604f;
+    --line: #263141;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; min-height: 100%;
+    background: var(--bg); color: var(--ink);
+    font: 14px/1.45 ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  }
+  #app {
+    display: flex; gap: 18px; align-items: flex-start;
+    padding: 18px;
+  }
+  #stage { position: relative; flex: 0 0 auto; }
+  #dish {
+    image-rendering: pixelated;
+    background: #05080d;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    display: block;
+    cursor: crosshair;
+  }
+  #overlay {
+    position: absolute; inset: 0;
+    display: none;
+    align-items: center; justify-content: center;
+    flex-direction: column; gap: 10px;
+    background: rgba(5, 8, 13, 0.78);
+    border-radius: 6px; text-align: center;
+  }
+  #overlay.show { display: flex; }
+  #overlay h2 { font-size: 34px; margin: 0; letter-spacing: 1px; }
+  #overlay p { margin: 0; color: var(--muted); max-width: 340px; }
+  #overlay button {
+    margin-top: 8px; width: auto; padding: 10px 22px; font-size: 15px;
+  }
+  #panel {
+    width: 320px; flex: 0 0 320px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 16px;
+  }
+  h1 { font-size: 16px; margin: 0 0 2px; letter-spacing: .3px; }
+  .sub { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+  .card {
+    background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 6px; padding: 10px 12px; margin-bottom: 12px;
+  }
+  .card h2 {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .8px;
+    color: var(--muted); margin: 0 0 8px;
+  }
+  .stat { display: flex; justify-content: space-between; margin: 3px 0; font-size: 13px; }
+  .stat b { font-variant-numeric: tabular-nums; }
+  .bars { display: flex; flex-direction: column; gap: 6px; }
+  .bar-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .bar-row .name { width: 14px; font-weight: 600; }
+  .track { flex: 1; height: 12px; background: #0c111a; border-radius: 4px; overflow: hidden; }
+  .fill { height: 100%; width: 0%; transition: width .2s linear; }
+  .bar-row .num { width: 46px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .targets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 4px; }
+  .targets button { padding: 7px 0; font-weight: 600; position: relative; }
+  .targets button.active { outline: 2px solid var(--accent); border-color: var(--accent); }
+  .upg { display: flex; flex-direction: column; gap: 6px; }
+  .upg button {
+    display: flex; justify-content: space-between; align-items: center;
+    text-align: left; padding: 8px 10px; gap: 8px;
+  }
+  .upg button .cost { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .upg button:disabled { opacity: .45; cursor: not-allowed; border-color: var(--line); }
+  .progress-wrap { height: 14px; background: #0c111a; border-radius: 5px; overflow: hidden; margin: 6px 0; }
+  #objFill { height: 100%; width: 0%; background: linear-gradient(90deg,#3a7,#6cc36a); transition: width .2s; }
+  button {
+    cursor: pointer;
+    background: var(--panel2); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 6px;
+    padding: 8px 10px; font-size: 13px; width: 100%;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  .controls { display: flex; gap: 8px; }
+  .controls button { width: auto; flex: 1; }
+  .hint { color: var(--muted); font-size: 11px; margin-top: 8px; }
+  .big { font-size: 18px; font-weight: 700; }
+  .pill { display:inline-block; padding:2px 8px; border-radius: 10px; font-size: 11px; font-weight:600; }
+  .pill.lytic { background: #4a2330; color: #ffb3a0; }
+  .pill.lyso  { background: #2a2350; color: #b9b0ff; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="dish" width="600" height="600"></canvas>
+    <div id="overlay">
+      <h2 id="ovTitle">You win</h2>
+      <p id="ovText"></p>
+      <button id="ovBtn">Play again</button>
+    </div>
+  </div>
+
+  <div id="panel">
+    <h1>Micro-Plague</h1>
+    <div class="sub">Phage vs. Colony &mdash; click a matching-color patch to inject phage</div>
+
+    <div class="card">
+      <h2>Objective &mdash; destroy 90% of the colony</h2>
+      <div class="stat"><span>Colony infected/destroyed</span><b id="stProg">0%</b></div>
+      <div class="progress-wrap"><div id="objFill"></div></div>
+      <div class="stat"><span>Time left</span><b id="stTime">0:00</b></div>
+    </div>
+
+    <div class="card">
+      <h2>Mutation points</h2>
+      <div class="stat"><span class="big" id="stPoints">0</span><span style="align-self:center;color:var(--muted)">+<span id="stIncome">1</span>/s</span></div>
+      <div class="upg" style="margin-top:6px">
+        <button id="upgInfect"><span>Injection speed <span id="lvInfect" style="color:var(--muted)"></span></span><span class="cost" id="costInfect">5</span></button>
+        <button id="upgPotency"><span>Phage potency <span id="lvPotency" style="color:var(--muted)"></span></span><span class="cost" id="costPotency">6</span></button>
+        <button id="upgToggle"><span>Cycle: <span id="modePill"></span></span><span class="cost" id="costToggle">4</span></button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Target receptor (switch = seed mutant strain)</h2>
+      <div class="targets" id="targets"></div>
+      <div class="hint">Switching to a new type costs <span id="costSwitch">8</span> pts and seeds a fresh strain that must out-compete the old one.</div>
+    </div>
+
+    <div class="card">
+      <h2>Receptor distribution</h2>
+      <div class="bars" id="bars"></div>
+    </div>
+
+    <div class="card">
+      <h2>Status</h2>
+      <div class="stat"><span>Population</span><b id="stPop">0</b></div>
+      <div class="stat"><span>Healthy</span><b id="stHealthy">0</b></div>
+      <div class="stat"><span>Active (lytic)</span><b id="stActive" style="color:#ffb3a0">0</b></div>
+      <div class="stat"><span>Dormant (lysogen)</span><b id="stLyso" style="color:#b9b0ff">0</b></div>
+      <div class="stat"><span>Phage load</span><b id="stPhage">0</b></div>
+    </div>
+
+    <div class="card">
+      <h2>Performance</h2>
+      <div class="stat"><span>FPS</span><b id="stFps">0</b></div>
+      <div class="stat"><span>Sim ticks/s</span><b id="stTps">0</b></div>
+    </div>
+
+    <div class="controls">
+      <button id="btnPause">Pause</button>
+      <button id="btnRestart">Restart</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* ============================================================================
+ * CONFIG — every tunable constant lives here so the game can be balanced
+ * without hunting through code.
+ * ==========================================================================*/
+const CONFIG = {
+  // --- Grid ---
+  GRID_W: 120,
+  GRID_H: 120,
+  CELL_PX: 5,                  // display pixels per cell (120 * 5 = 600px canvas)
+
+  // --- Simulation loop ---
+  SIM_HZ: 20,                  // fixed sim ticks/sec (render runs at 60fps, decoupled)
+  MAX_CATCHUP_TICKS: 5,        // cap ticks/frame to avoid spiral-of-death
+
+  // --- Colony / reproduction ---
+  REPRO_PROB: 0.10,            // per-tick chance an occupied cell tries to divide
+  USE_MOORE: true,             // true = 8-neighborhood, false = 4-neighborhood
+
+  // --- Initial seeding ---
+  RECEPTOR_TYPES: 4,           // distinct receptor types / phage strains (0..3)
+  START_FILL: 0.30,            // fraction of dish initially occupied (sparse outbreak)
+  PATCH_SEEDS: 28,             // # of clonal-cluster centers (spatial patches)
+
+  // --- Phage diffusion field ---
+  // NOTE: DIFF MUST stay in (0, 1], ideally <= 0.5, for diffusion-stencil
+  // numerical stability — higher values can make the field oscillate / blow up.
+  DIFF: 0.20,                  // diffusion coefficient of the phage concentration field
+  DECAY: 0.05,                 // per-tick phage decay (lets phage population fall to ~0)
+  INFECTIVITY: 0.9,            // base: infection prob = 1 - exp(-infectivity * localConc)
+  BURST_AMOUNT: 7.0,           // base phage concentration released by one lytic burst
+  SEED_PHAGE_AMOUNT: 45.0,     // phage deposited per player click
+
+  // --- Phage lifecycle ---
+  LYTIC_BURST_TICKS: 14,       // ticks from infection to lytic burst
+  LYSOGENY_PROB: 0.6,          // chance a new infection goes lysogenic when lysogenic mode is ON
+  LYSOGEN_INDUCTION_RND: 0.0008, // per-tick spontaneous lysogen -> lytic induction
+  // Real lytic-vs-lysogenic choice is HOST-DENSITY-DEPENDENT (high local host
+  // density / MOI biases toward lysogeny). Experimental, OFF by default so it
+  // does not affect the baseline build — flip to true to experiment later.
+  DENSITY_BIASED_LYSOGENY: false,
+
+  // --- Antibiotic / immune sweep ---
+  SWEEP_EVERY_TICKS: 130,      // ticks between sweeps (~6.5s at 20Hz)
+  SWEEP_KILL_FRAC: 0.55,       // fraction of ACTIVE (lytic) cells killed per sweep
+  LYSOGEN_INDUCTION_FRAC: 0.18,// fraction of dormant lysogens detonated to lytic by the sweep (SOS)
+
+  // --- Economy / upgrades ---
+  POINTS_PER_SEC: 1.0,
+  COST_INFECTIVITY: 5,         // base cost (scales with level)
+  COST_POTENCY: 6,             // base cost (scales with level)
+  COST_SWITCH_TARGET: 8,
+  COST_TOGGLE_CYCLE: 4,
+  INFECT_STEP: 0.6,            // +infectivity per injection-speed upgrade
+  POTENCY_STEP: 3.0,           // +burst amount per potency upgrade
+
+  // --- Win / lose ---
+  WIN_HEALTHY_FRACTION: 0.10,  // win when healthy <= 0.10 * peakHealthy
+  TIME_LIMIT_SEC: 240,
+  PHAGE_EXTINCT_EPS: 0.5,      // total phage load below this counts as "no phage"
+};
+
+/* ---- Receptor / strain colors ---- */
+const RECEPTOR_CSS = ["#3fb6d8", "#e0a33a", "#d264c4", "#6cc36a"]; // teal, amber, magenta, green
+const LETTERS = ["A", "B", "C", "D"];
+function hexRGB(css){ return { r:parseInt(css.slice(1,3),16), g:parseInt(css.slice(3,5),16), b:parseInt(css.slice(5,7),16) }; }
+const RGB = RECEPTOR_CSS.map(hexRGB);
+
+// Precompute display colors per receptor for each cell appearance.
+function mix(a, b, t){ return { r:(a.r+(b.r-a.r)*t)|0, g:(a.g+(b.g-a.g)*t)|0, b:(a.b+(b.b-a.b)*t)|0 }; }
+const WHITE = {r:255,g:245,b:225}, DARK = {r:7,g:11,b:17}, GREY = {r:60,g:62,b:78};
+const HEALTHY_RGB = RGB.map(c => c);
+const LYTIC_RGB   = RGB.map(c => mix(c, WHITE, 0.62)); // hot / bright = active infection
+const LYSO_RGB    = RGB.map(c => mix(mix(c, GREY, 0.55), {r:150,g:140,b:255}, 0.25)); // dim, violet-tinted
+
+/* ============================================================================
+ * STATE — Structure-of-Arrays over the flat grid (i = y*W + x)
+ * ==========================================================================*/
+const W = CONFIG.GRID_W, H = CONFIG.GRID_H, N = W * H, K = CONFIG.RECEPTOR_TYPES;
+
+let recep = new Int8Array(N);      // -1 empty, else receptor type 0..K-1
+let inf = new Uint8Array(N);       // 0 healthy, 1 lytic-infected, 2 lysogen (dormant)
+let burst = new Uint8Array(N);     // ticks remaining until a lytic cell bursts
+let bornStamp = new Uint32Array(N);// tick a cell was created (same-tick chain guard)
+
+// Phage = per-key diffusing concentration fields. conc[k] is the live field;
+// conc2[k] is the ping-pong target for the diffusion stencil.
+let conc  = Array.from({length:K}, () => new Float32Array(N));
+let conc2 = Array.from({length:K}, () => new Float32Array(N));
+
+let tick = 0;
+let paused = false;
+
+// Live stats (recomputed each tick by one O(cells) sweep)
+const recepCount = new Int32Array(K);
+let population = 0, healthy = 0, activeInf = 0, lysoCount = 0;
+let peakHealthy = 0, totalConc = 0;
+
+// Mutable game/economy state (initialized from CONFIG; modified by upgrades)
+const game = {
+  state: "playing",            // playing | won | lost
+  points: 0,
+  infectivity: CONFIG.INFECTIVITY,
+  burstAmount: CONFIG.BURST_AMOUNT,
+  target: 0,                   // receptor type the player's phage currently attacks
+  lysogenicMode: false,        // false = new infections lytic, true = may go lysogenic
+  hasSeeded: false,            // becomes true once the player injects phage
+  infectLvl: 0,
+  potencyLvl: 0,
+  timeLeft: CONFIG.TIME_LIMIT_SEC,
+  loseReason: "",
+};
+
+/* ---- Neighbor offsets for reproduction ---- */
+const MOORE = [[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]];
+const VONN  = [[0,-1],[-1,0],[1,0],[0,1]];
+const NEIGH = CONFIG.USE_MOORE ? MOORE : VONN;
+
+/* ---- PRNG (xorshift32) ---- */
+let rngState = (Date.now() ^ 0x9e3779b9) >>> 0;
+function rnd() {
+  rngState ^= rngState << 13; rngState >>>= 0;
+  rngState ^= rngState >> 17;
+  rngState ^= rngState << 5;  rngState >>>= 0;
+  return rngState / 4294967296;
+}
+function randInt(n) { return (rnd() * n) | 0; }
+
+/* ============================================================================
+ * INIT / SEEDING — clonal patches (nearest-center assignment)
+ * ==========================================================================*/
+function seedColony() {
+  recep.fill(-1); inf.fill(0); burst.fill(0); bornStamp.fill(0);
+  for (let k = 0; k < K; k++) { conc[k].fill(0); conc2[k].fill(0); }
+  tick = 0;
+
+  const cx = new Int32Array(CONFIG.PATCH_SEEDS);
+  const cy = new Int32Array(CONFIG.PATCH_SEEDS);
+  const ct = new Int8Array(CONFIG.PATCH_SEEDS);
+  for (let s = 0; s < CONFIG.PATCH_SEEDS; s++) {
+    cx[s] = randInt(W); cy[s] = randInt(H); ct[s] = randInt(K);
+  }
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (rnd() >= CONFIG.START_FILL) continue;
+      let best = 0, bestD = Infinity;
+      for (let s = 0; s < CONFIG.PATCH_SEEDS; s++) {
+        const dx = x - cx[s], dy = y - cy[s];
+        const d = dx * dx + dy * dy;
+        if (d < bestD) { bestD = d; best = s; }
+      }
+      recep[y * W + x] = ct[best];
+    }
+  }
+
+  // reset economy / game state
+  game.state = "playing";
+  game.points = 0;
+  game.infectivity = CONFIG.INFECTIVITY;
+  game.burstAmount = CONFIG.BURST_AMOUNT;
+  game.target = 0;
+  game.lysogenicMode = false;
+  game.hasSeeded = false;
+  game.infectLvl = 0;
+  game.potencyLvl = 0;
+  game.timeLeft = CONFIG.TIME_LIMIT_SEC;
+  game.loseReason = "";
+
+  recomputeStats();
+  peakHealthy = healthy;
+  el("overlay").classList.remove("show");
+}
+
+/* ============================================================================
+ * SIM PASSES
+ * ==========================================================================*/
+
+/* Diffuse + decay every phage strain field (explicit stencil; DIFF<=1 stable).
+ * No-flux boundaries: out-of-bounds neighbors read as the center cell. */
+function diffuse() {
+  totalConc = 0;
+  const D = CONFIG.DIFF, keep = 1 - CONFIG.DECAY;
+  for (let k = 0; k < K; k++) {
+    const c = conc[k], nc = conc2[k];
+    for (let y = 0; y < H; y++) {
+      const row = y * W;
+      for (let x = 0; x < W; x++) {
+        const i = row + x;
+        const cc = c[i];
+        const l = x > 0     ? c[i-1] : cc;
+        const r = x < W-1   ? c[i+1] : cc;
+        const u = y > 0     ? c[i-W] : cc;
+        const d = y < H-1   ? c[i+W] : cc;
+        let v = keep * (cc + D * ((l + r + u + d) * 0.25 - cc));
+        if (v < 1e-4) v = 0;
+        nc[i] = v;
+        totalConc += v;
+      }
+    }
+  }
+  const t = conc; conc = conc2; conc2 = t; // swap buffers
+}
+
+/* Deposit phage of strain k at cell i and bleed a little to its 4 neighbors. */
+function depositPhage(i, k, amt) {
+  conc[k][i] += amt;
+  const x = i % W, y = (i / W) | 0, frac = amt * 0.2;
+  if (x > 0)   conc[k][i-1] += frac;
+  if (x < W-1) conc[k][i+1] += frac;
+  if (y > 0)   conc[k][i-W] += frac;
+  if (y < H-1) conc[k][i+W] += frac;
+}
+
+/* Local healthy-host density in the Moore neighborhood (0..1) — used only by
+ * the experimental density-biased lysogeny path. */
+function localHostDensity(i) {
+  const x = i % W, y = (i / W) | 0;
+  let occ = 0, tot = 0;
+  for (let k = 0; k < MOORE.length; k++) {
+    const nx = x + MOORE[k][0], ny = y + MOORE[k][1];
+    if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+    tot++; if (recep[ny*W+nx] >= 0) occ++;
+  }
+  return tot ? occ / tot : 0;
+}
+
+/* Infection by local phage concentration. A healthy cell with receptor r is
+ * infected by strain r (key matches receptor) with prob 1-exp(-infectivity*conc). */
+function infect() {
+  for (let i = 0; i < N; i++) {
+    const r = recep[i];
+    if (r < 0 || inf[i] !== 0) continue;          // empty, or already infected/dormant
+    const cc = conc[r][i];
+    if (cc <= 0) continue;
+    const p = 1 - Math.exp(-game.infectivity * cc);
+    if (rnd() < p) {
+      let goLyso = false;
+      if (game.lysogenicMode) {
+        let lp = CONFIG.LYSOGENY_PROB;
+        if (CONFIG.DENSITY_BIASED_LYSOGENY) lp *= localHostDensity(i); // experimental (off)
+        goLyso = rnd() < lp;
+      }
+      if (goLyso) { inf[i] = 2; burst[i] = 0; }                       // dormant prophage
+      else        { inf[i] = 1; burst[i] = CONFIG.LYTIC_BURST_TICKS; } // lytic countdown
+      conc[r][i] *= 0.5; // adsorption removes some local phage
+    }
+  }
+}
+
+/* Lytic burst timers + spontaneous lysogen induction. */
+function processInfections() {
+  for (let i = 0; i < N; i++) {
+    const s = inf[i];
+    if (s === 1) {
+      if (burst[i] > 0) burst[i]--;
+      if (burst[i] === 0) {
+        // LYTIC BURST: release phage of the HOST receptor key. The carried key
+        // is implicit = recep[i]; this is the spot a key-mismatch bug would hide.
+        const r = recep[i];
+        console.assert(r >= 0, "lytic burst on empty cell"); // implicit-key invariant
+        depositPhage(i, r, game.burstAmount);                // deposits into conc[recep[i]]
+        recep[i] = -1; inf[i] = 0; burst[i] = 0;             // cell lyses -> empty
+      }
+    } else if (s === 2) {
+      if (rnd() < CONFIG.LYSOGEN_INDUCTION_RND) {
+        inf[i] = 1; burst[i] = CONFIG.LYTIC_BURST_TICKS;     // SOS: dormant -> lytic
+      }
+    }
+  }
+}
+
+/* Heritable reproduction with bornStamp guard. Healthy and dormant-lysogen
+ * cells divide into a random empty neighbor; lytic (busy bursting) cells do not.
+ * Lysogens transmit the prophage vertically to daughters. */
+const emptyNbr = new Int32Array(8);
+function reproduce() {
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (recep[i] < 0) continue;          // empty
+      if (inf[i] === 1) continue;          // actively bursting: no division
+      if (bornStamp[i] === tick) continue; // just born this tick
+      if (rnd() >= CONFIG.REPRO_PROB) continue;
+
+      let count = 0;
+      for (let kk = 0; kk < NEIGH.length; kk++) {
+        const nx = x + NEIGH[kk][0], ny = y + NEIGH[kk][1];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const ni = ny * W + nx;
+        if (recep[ni] < 0) emptyNbr[count++] = ni;
+      }
+      if (count === 0) continue;           // no room -> population cap respected
+
+      const target = emptyNbr[randInt(count)];
+      recep[target] = recep[i];
+      inf[target] = (inf[i] === 2) ? 2 : 0; // vertical prophage transmission
+      burst[target] = 0;
+      bornStamp[target] = tick;
+    }
+  }
+}
+
+/* Antibiotic/immune sweep: kill a fraction of ACTIVE cells, and detonate a
+ * fraction of dormant lysogens into the lytic cycle (SOS induction). */
+function sweep() {
+  for (let i = 0; i < N; i++) {
+    if (inf[i] === 1) {
+      if (rnd() < CONFIG.SWEEP_KILL_FRAC) { recep[i] = -1; inf[i] = 0; burst[i] = 0; }
+    } else if (inf[i] === 2) {
+      if (rnd() < CONFIG.LYSOGEN_INDUCTION_FRAC) {
+        // SWEEP-INDUCED BURST: dormant lysogen flips to lytic and will later
+        // release phage of conc[recep[i]] (host-receptor key) via processInfections.
+        console.assert(recep[i] >= 0, "induced lysogen on empty cell"); // implicit-key invariant
+        inf[i] = 1; burst[i] = CONFIG.LYTIC_BURST_TICKS;
+      }
+    }
+  }
+}
+
+function recomputeStats() {
+  recepCount.fill(0);
+  let pop = 0, hp = 0, a = 0, l = 0;
+  for (let i = 0; i < N; i++) {
+    const r = recep[i];
+    if (r < 0) continue;
+    pop++; recepCount[r]++;
+    const s = inf[i];
+    if (s === 0) hp++; else if (s === 1) a++; else l++;
+  }
+  population = pop; healthy = hp; activeInf = a; lysoCount = l;
+  if (hp > peakHealthy) peakHealthy = hp;
+}
+
+function checkState() {
+  if (game.state !== "playing") return;
+  // WIN: colony's healthy population knocked down to <=10% of its peak.
+  if (peakHealthy > 0 && healthy <= CONFIG.WIN_HEALTHY_FRACTION * peakHealthy) {
+    endGame("won"); return;
+  }
+  // LOSE: out of time.
+  if (game.timeLeft <= 0) { game.loseReason = "time"; endGame("lost"); return; }
+  // LOSE: phage population extinct and colony survives (no way to recover).
+  if (game.hasSeeded && totalConc < CONFIG.PHAGE_EXTINCT_EPS && activeInf === 0 && lysoCount === 0) {
+    game.loseReason = "extinct"; endGame("lost"); return;
+  }
+}
+
+function tickSim() {
+  tick++;
+  diffuse();
+  infect();
+  processInfections();
+  reproduce();
+  if (tick % CONFIG.SWEEP_EVERY_TICKS === 0) sweep();
+  game.points += CONFIG.POINTS_PER_SEC / CONFIG.SIM_HZ;
+  game.timeLeft = Math.max(0, CONFIG.TIME_LIMIT_SEC - tick / CONFIG.SIM_HZ);
+  recomputeStats();
+  checkState();
+}
+
+/* ============================================================================
+ * RENDER — 14,400 px into a 120x120 ImageData, drawImage'd scaled (no smoothing).
+ * Base color = cell appearance; a phage-concentration tint reveals plaque rings.
+ * ==========================================================================*/
+const dish = document.getElementById("dish");
+dish.width = W * CONFIG.CELL_PX;
+dish.height = H * CONFIG.CELL_PX;
+const ctx = dish.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+
+const offscreen = document.createElement("canvas");
+offscreen.width = W; offscreen.height = H;
+const offCtx = offscreen.getContext("2d");
+const imageData = offCtx.createImageData(W, H);
+const pix = new Uint32Array(imageData.data.buffer); // little-endian ABGR
+
+const OVERLAY_GAIN = 0.5;
+function render() {
+  for (let i = 0; i < N; i++) {
+    const r = recep[i];
+    let cR, cG, cB;
+    if (r < 0) { cR = DARK.r; cG = DARK.g; cB = DARK.b; }
+    else {
+      const s = inf[i];
+      const col = s === 1 ? LYTIC_RGB[r] : s === 2 ? LYSO_RGB[r] : HEALTHY_RGB[r];
+      cR = col.r; cG = col.g; cB = col.b;
+    }
+    // phage overlay: blend toward the dominant local strain color.
+    let maxc = 0, mk = 0;
+    for (let k = 0; k < K; k++) { const v = conc[k][i]; if (v > maxc) { maxc = v; mk = k; } }
+    if (maxc > 0.04) {
+      let t = maxc * OVERLAY_GAIN; if (t > 0.65) t = 0.65;
+      const g = RGB[mk];
+      cR += (g.r - cR) * t; cG += (g.g - cG) * t; cB += (g.b - cB) * t;
+    }
+    pix[i] = (255 << 24) | ((cB|0) << 16) | ((cG|0) << 8) | (cR|0);
+  }
+  offCtx.putImageData(imageData, 0, 0);
+  ctx.drawImage(offscreen, 0, 0, dish.width, dish.height);
+}
+
+/* ============================================================================
+ * MAIN LOOP — fixed-timestep sim accumulator + rAF render
+ * ==========================================================================*/
+let lastTime = performance.now();
+let acc = 0;
+const SIM_DT = 1000 / CONFIG.SIM_HZ;
+let fpsFrames = 0, fpsLast = performance.now(), fpsValue = 0;
+let tpsTicks = 0, tpsValue = 0;
+
+function frame(now) {
+  const dt = now - lastTime; lastTime = now;
+  if (!paused && game.state === "playing") {
+    acc += dt;
+    let steps = 0;
+    while (acc >= SIM_DT && steps < CONFIG.MAX_CATCHUP_TICKS) {
+      tickSim(); acc -= SIM_DT; steps++; tpsTicks++;
+    }
+    if (acc > SIM_DT * CONFIG.MAX_CATCHUP_TICKS) acc = 0;
+  }
+  render();
+
+  fpsFrames++;
+  if (now - fpsLast >= 400) {
+    fpsValue = Math.round((fpsFrames * 1000) / (now - fpsLast));
+    tpsValue = Math.round((tpsTicks * 1000) / (now - fpsLast));
+    fpsFrames = 0; tpsTicks = 0; fpsLast = now;
+    updatePanel();
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ============================================================================
+ * UI / PANEL
+ * ==========================================================================*/
+function el(id) { return document.getElementById(id); }
+
+function buildBars() {
+  const wrap = el("bars"); wrap.innerHTML = "";
+  for (let t = 0; t < K; t++) {
+    const row = document.createElement("div");
+    row.className = "bar-row";
+    row.innerHTML =
+      `<span class="name" style="color:${RECEPTOR_CSS[t]}">${LETTERS[t]}</span>` +
+      `<span class="track"><span class="fill" id="bar${t}" style="background:${RECEPTOR_CSS[t]}"></span></span>` +
+      `<span class="num" id="barn${t}">0</span>`;
+    wrap.appendChild(row);
+  }
+}
+
+function buildTargets() {
+  const wrap = el("targets"); wrap.innerHTML = "";
+  for (let t = 0; t < K; t++) {
+    const b = document.createElement("button");
+    b.id = "tgt" + t;
+    b.textContent = LETTERS[t];
+    b.style.color = RECEPTOR_CSS[t];
+    b.addEventListener("click", () => switchTarget(t));
+    wrap.appendChild(b);
+  }
+}
+
+function costInfect()  { return CONFIG.COST_INFECTIVITY * (1 + game.infectLvl); }
+function costPotency() { return CONFIG.COST_POTENCY * (1 + game.potencyLvl); }
+
+function switchTarget(t) {
+  if (game.state !== "playing") return;
+  if (t === game.target) return;
+  if (game.points < CONFIG.COST_SWITCH_TARGET) return;
+  game.points -= CONFIG.COST_SWITCH_TARGET;
+  game.target = t;
+  // Seed a fresh mutant strain that must out-compete the incumbent: inject the
+  // new strain at several random spots in the dish.
+  for (let n = 0; n < 8; n++) depositPhage(randInt(N), t, CONFIG.SEED_PHAGE_AMOUNT * 0.6);
+  game.hasSeeded = true;
+  updatePanel();
+}
+
+function updatePanel() {
+  // objective
+  const prog = peakHealthy > 0 ? Math.max(0, Math.min(1, 1 - healthy / peakHealthy)) : 0;
+  el("stProg").textContent = Math.round(prog * 100) + "%";
+  el("objFill").style.width = (prog * 100) + "%";
+  const mins = Math.floor(game.timeLeft / 60), secs = Math.floor(game.timeLeft % 60);
+  el("stTime").textContent = mins + ":" + String(secs).padStart(2, "0");
+
+  // economy
+  el("stPoints").textContent = Math.floor(game.points);
+  el("stIncome").textContent = CONFIG.POINTS_PER_SEC;
+  const pts = game.points;
+  el("costInfect").textContent = costInfect();
+  el("costPotency").textContent = costPotency();
+  el("costSwitch").textContent = CONFIG.COST_SWITCH_TARGET;
+  el("costToggle").textContent = CONFIG.COST_TOGGLE_CYCLE;
+  el("lvInfect").textContent = "Lv " + game.infectLvl;
+  el("lvPotency").textContent = "Lv " + game.potencyLvl;
+  el("upgInfect").disabled = pts < costInfect() || game.state !== "playing";
+  el("upgPotency").disabled = pts < costPotency() || game.state !== "playing";
+  el("upgToggle").disabled = pts < CONFIG.COST_TOGGLE_CYCLE || game.state !== "playing";
+  el("modePill").innerHTML = game.lysogenicMode
+    ? '<span class="pill lyso">Lysogenic</span>'
+    : '<span class="pill lytic">Lytic</span>';
+
+  // targets
+  for (let t = 0; t < K; t++) {
+    const b = el("tgt" + t);
+    b.classList.toggle("active", t === game.target);
+    b.disabled = (t !== game.target && pts < CONFIG.COST_SWITCH_TARGET) || game.state !== "playing";
+  }
+
+  // receptor distribution bars
+  let maxCount = 1;
+  for (let t = 0; t < K; t++) maxCount = Math.max(maxCount, recepCount[t]);
+  for (let t = 0; t < K; t++) {
+    el("bar" + t).style.width = (recepCount[t] / maxCount * 100) + "%";
+    el("barn" + t).textContent = recepCount[t].toLocaleString();
+  }
+
+  // status
+  el("stPop").textContent = population.toLocaleString();
+  el("stHealthy").textContent = healthy.toLocaleString();
+  el("stActive").textContent = activeInf.toLocaleString();
+  el("stLyso").textContent = lysoCount.toLocaleString();
+  el("stPhage").textContent = Math.round(totalConc).toLocaleString();
+
+  // performance
+  el("stFps").textContent = fpsValue;
+  el("stTps").textContent = tpsValue;
+}
+
+function endGame(result) {
+  game.state = result;
+  const ov = el("overlay");
+  if (result === "won") {
+    el("ovTitle").style.color = "var(--good)";
+    el("ovTitle").textContent = "Colony destroyed";
+    el("ovText").textContent = "You knocked the healthy population down to 10% of its peak before the timer ran out.";
+  } else {
+    el("ovTitle").style.color = "var(--bad)";
+    el("ovTitle").textContent = "Phage defeated";
+    el("ovText").textContent = game.loseReason === "extinct"
+      ? "Your phage population hit zero and the resistant colony survives."
+      : "Time ran out — the colony endured the outbreak.";
+  }
+  ov.classList.add("show");
+  updatePanel();
+}
+
+/* ---- Click / drag to inject phage of the current target strain ---- */
+let painting = false;
+function dishToCell(e) {
+  const rect = dish.getBoundingClientRect();
+  const x = Math.floor((e.clientX - rect.left) / rect.width * W);
+  const y = Math.floor((e.clientY - rect.top) / rect.height * H);
+  if (x < 0 || y < 0 || x >= W || y >= H) return -1;
+  return y * W + x;
+}
+function injectAt(e) {
+  if (game.state !== "playing") return;
+  const i = dishToCell(e);
+  if (i < 0) return;
+  depositPhage(i, game.target, CONFIG.SEED_PHAGE_AMOUNT);
+  game.hasSeeded = true;
+}
+dish.addEventListener("pointerdown", (e) => { painting = true; injectAt(e); });
+dish.addEventListener("pointermove", (e) => { if (painting) injectAt(e); });
+window.addEventListener("pointerup", () => { painting = false; });
+
+/* ---- Upgrade buttons ---- */
+el("upgInfect").addEventListener("click", () => {
+  if (game.points < costInfect() || game.state !== "playing") return;
+  game.points -= costInfect(); game.infectLvl++; game.infectivity += CONFIG.INFECT_STEP;
+  updatePanel();
+});
+el("upgPotency").addEventListener("click", () => {
+  if (game.points < costPotency() || game.state !== "playing") return;
+  game.points -= costPotency(); game.potencyLvl++; game.burstAmount += CONFIG.POTENCY_STEP;
+  updatePanel();
+});
+el("upgToggle").addEventListener("click", () => {
+  if (game.points < CONFIG.COST_TOGGLE_CYCLE || game.state !== "playing") return;
+  game.points -= CONFIG.COST_TOGGLE_CYCLE; game.lysogenicMode = !game.lysogenicMode;
+  updatePanel();
+});
+
+/* ---- Pause / restart / overlay ---- */
+el("btnPause").addEventListener("click", () => {
+  paused = !paused;
+  el("btnPause").textContent = paused ? "Resume" : "Pause";
+});
+function restart() {
+  rngState = (Date.now() ^ (rngState << 1)) >>> 0;
+  seedColony();
+  paused = false;
+  el("btnPause").textContent = "Pause";
+  updatePanel();
+}
+el("btnRestart").addEventListener("click", restart);
+el("ovBtn").addEventListener("click", restart);
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Space") { e.preventDefault(); el("btnPause").click(); }
+});
+
+/* ============================================================================
+ * BOOT
+ * ==========================================================================*/
+buildBars();
+buildTargets();
+seedColony();
+updatePanel();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
